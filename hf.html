@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="zh"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HF名单实时跟踪看板</title>
+<style>
+body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#0b1220;color:#e2e8f0;margin:0;padding:14px}
+h1{font-size:20px;margin:4px 0}.sub{color:#94a3b8;font-size:13px;line-height:1.6}
+.banner{background:#7f1d1d;color:#fecaca;padding:8px 12px;border-radius:8px;font-weight:700;margin:10px 0}
+.cards{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}
+.card{background:#111c30;border:1px solid #1e293b;border-radius:10px;padding:10px 14px;min-width:150px;flex:1}
+.card .t{color:#94a3b8;font-size:12px}.card .v{font-size:22px;font-weight:700;margin-top:2px}
+.cols{display:flex;gap:12px;flex-wrap:wrap}.col{flex:1;min-width:340px}
+table{width:100%;border-collapse:collapse;font-size:13px;background:#0f1930;border-radius:10px;overflow:hidden}
+th,td{padding:6px 8px;text-align:right;border-bottom:1px solid #1e293b;white-space:nowrap}
+th{color:#94a3b8;font-weight:600}td:first-child,th:first-child,td:nth-child(2),th:nth-child(2){text-align:left}
+.up{color:#f87171}.down{color:#4ade80}.flat{color:#94a3b8}
+.risk h2{color:#fca5a5}.opp h2{color:#86efac}h2{font-size:16px;margin:14px 0 8px}
+button{background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:6px;padding:5px 14px;cursor:pointer}
+button.on{background:#2563eb;border-color:#2563eb}
+.hot{background:rgba(248,113,113,.13)}.cold{background:rgba(74,222,128,.13)}
+.foot{color:#64748b;font-size:12px;line-height:1.7;margin-top:16px}
+</style></head><body>
+<h1>HF名单实时跟踪看板</h1>
+<div class="sub" id="meta">加载中…</div>
+<div class="banner">纪律：2026-12-22 状态卡禁止新增，只观察不下单 · 单日样本只记前向验证，不下结论</div>
+<div class="cards" id="cards"></div>
+<div>
+<button id="b10" class="on" onclick="setN(10)">Top10</button>
+<button id="b50" onclick="setN(50)">Top50</button>
+<button onclick="load()">立即刷新</button>
+<span class="sub">每60秒自动刷新 · 红涨绿跌</span>
+</div>
+<div class="cols">
+<div class="col risk"><h2>风险组（拥挤，回避）</h2><div id="risk"></div></div>
+<div class="col opp"><h2>机会组（低拥挤+尾盘承接）</h2><div id="opp"></div></div>
+</div>
+<div class="foot">
+方法：HF逐笔477天特征判定，比例特征IC 0.0452，核心发现「热闹=风险」（委托笔数vs20 IC-0.042、成交额vs20 -0.040）。
+盘后出名单（剔ST，机会组另剔跌停污染），次日竞价+盘中验证，收盘对账。验证时点：竞价09:27 / 盘中10:35 / 尾盘14:35 / 收盘15:10。<br>
+数据源：新浪财经 hq.sinajs.cn，经中继每分钟同步；页面时间为数据生成时间（北京时间）。取数失败时保留上次数据并标注时间，不冒充实时。
+</div>
+<script>
+let N=10,DATA=null;
+function fmt(v,suf){return v===null||v===undefined?'—':(v>0?'+':'')+v.toFixed(2)+(suf||'')}
+function cls(v){return v===null||v===undefined?'flat':v>0?'up':v<0?'down':'flat'}
+function amt(v){if(!v)return'—';if(v>=1e8)return(v/1e8).toFixed(2)+'亿';if(v>=1e4)return(v/1e4).toFixed(0)+'万';return v.toFixed(0)}
+function table(rows,kind){
+ let h='<table><tr><th>#</th><th>名称</th><th>代码</th><th>分数</th><th>昨涨幅</th><th>现价</th><th>今日%</th><th>竞价%</th><th>成交额</th></tr>';
+ for(const r of rows.slice(0,N)){
+  const hot=kind==='risk'&&r.pct!==null&&r.pct>=5?'hot':kind==='opp'&&r.pct!==null&&r.pct<=-5?'cold':'';
+  h+='<tr class="'+hot+'"><td>'+r.rank+'</td><td>'+r.name+'</td><td>'+r.code.slice(0,6)+'</td><td>'+r.score.toFixed(1)+'</td>'
+   +'<td class="'+cls(r.retPrevPct)+'">'+fmt(r.retPrevPct,'%')+'</td>'
+   +'<td>'+(r.price===null?'昨收'+(r.prevClose??'—'):r.price.toFixed(2))+'</td>'
+   +'<td class="'+cls(r.pct)+'"><b>'+fmt(r.pct,'%')+'</b></td>'
+   +'<td class="'+cls(r.openPct)+'">'+fmt(r.openPct,'%')+'</td>'
+   +'<td>'+amt(r.amount)+'</td></tr>';
+ }
+ return h+'</table>';
+}
+function card(t,v,c){return '<div class="card"><div class="t">'+t+'</div><div class="v '+(c||'')+'">'+v+'</div></div>'}
+function render(){
+ if(!DATA)return;const d=DATA;
+ document.getElementById('meta').textContent=
+  '名单日 '+d.listDate+' → 跟踪日 '+d.tradeDate+' · '+d.phase+' · 数据 '+d.generated_at+' 北京时间 · '+d.source;
+ const r=d.risk,o=d.opp;
+ document.getElementById('cards').innerHTML=
+  card('判定',d.verdict.replace('热闹=风险 ',''),'')
+  +card('机会−风险 Top50均值差',fmt(d.diff50,'%'),cls(d.diff50))
+  +card('风险Top50 均值/上涨',fmt(r.top50.mean,'%')+' / '+(r.top50.upRatio??'—')+'%',cls(r.top50.mean))
+  +card('机会Top50 均值/上涨',fmt(o.top50.mean,'%')+' / '+(o.top50.upRatio??'—')+'%',cls(o.top50.mean))
+  +d.indices.map(i=>card(i.name,fmt(i.pct,'%'),cls(i.pct))).join('');
+ document.getElementById('risk').innerHTML=table(r.rows,'risk');
+ document.getElementById('opp').innerHTML=table(o.rows,'opp');
+}
+function setN(n){N=n;document.getElementById('b10').className=n===10?'on':'';document.getElementById('b50').className=n===50?'on':'';render()}
+async function load(){
+ try{
+  const r=await fetch('hf.json?t='+Date.now(),{cache:'no-store'});
+  if(!r.ok)throw new Error(r.status);
+  DATA=await r.json();render();
+ }catch(e){
+  document.getElementById('meta').textContent='数据加载失败（'+e.message+'），保留上次数据，时间见上方';
+ }
+}
+load();setInterval(load,60000);
+</script></body></html>
